@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "172368738723",
+    "firebase_url": "https://prestamovanguard-default-rtdb.firebaseio.com",
+    "project_id": "prestamovanguard",
+    "storage_bucket": "prestamovanguard.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:172368738723:android:feb1ad3285c34719b4c216",
+        "android_client_info": {
+          "package_name": "com.example.prestamo"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCnL4UCgtSONSwvTYfqjSuahXMm1bNS4nQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

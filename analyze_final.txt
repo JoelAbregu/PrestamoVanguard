@@ -1,0 +1,25 @@
+﻿Analyzing prestamo...                                           
+
+   info - Statements in an if should be enclosed in a block - lib\features\activos\presentation\screens\activos_screen.dart:252:19 - curly_braces_in_flow_control_structures
+   info - Angle brackets will be interpreted as HTML - lib\features\prestamos\infrastructure\mappers\asset_loan_mapper.dart:3:47 - unintended_html_in_doc_comment
+
+flutter : 2 issues 
+found. (ran in 1.3s)
+At line:1 char:1
++ flutter analyze 
+--no-pub 2>&1 | 
+Out-File "d:\Proyecto
+sFlutter\prestam ...
++ ~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~
+    + CategoryInfo   
+           : NotSpe  
+  cified: (2 issue   
+ s found. (ran in    
+ 1.3s):String) [    
+], RemoteExcepti    
+on
+    + FullyQualified 
+   ErrorId : Native  
+  CommandError
+ 
