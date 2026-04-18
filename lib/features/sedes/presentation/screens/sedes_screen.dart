@@ -153,65 +153,100 @@ class SedesScreen extends StatelessWidget {
   void _showAddDialog(BuildContext context) {
     final nombreCtrl = TextEditingController();
     final dirCtrl = TextEditingController();
+    String? errorNombre;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1C2330),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          'Nueva Sede',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _dialogField(
-              nombreCtrl,
-              'Nombre de la sede',
-              Icons.location_city_outlined,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          backgroundColor: const Color(0xFF1C2330),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Text(
+            'Nueva Sede',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _dialogField(
+                ctrl: nombreCtrl,
+                label: 'Nombre de la sede',
+                icon: Icons.location_city_outlined,
+                errorText: errorNombre,
+                onChanged: (v) {
+                  if (errorNombre != null && v.isNotEmpty) {
+                    setS(() => errorNombre = null);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              _dialogField(
+                ctrl: dirCtrl,
+                label: 'Dirección (opcional)',
+                icon: Icons.place_outlined,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(
+                'Cancelar',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
+              ),
             ),
-            const SizedBox(height: 12),
-            _dialogField(dirCtrl, 'Dirección (opcional)', Icons.place_outlined),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: _primary),
+              onPressed: () {
+                if (nombreCtrl.text.trim().isEmpty) {
+                  setS(() => errorNombre = 'Este campo es obligatorio');
+                  return;
+                }
+                final sede = Sede(
+                  id: const Uuid().v4(),
+                  nombre: nombreCtrl.text.trim(),
+                  direccion: dirCtrl.text.trim().isEmpty
+                      ? null
+                      : dirCtrl.text.trim(),
+                );
+                SedesRepositoryImpl().add(sede).catchError((_) {});
+                Navigator.pop(ctx);
+              },
+              child: const Text('Guardar'),
+            ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(
-              'Cancelar',
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: _primary),
-            onPressed: () {
-              if (nombreCtrl.text.trim().isEmpty) return;
-              final sede = Sede(
-                id: const Uuid().v4(),
-                nombre: nombreCtrl.text.trim(),
-                direccion: dirCtrl.text.trim().isEmpty
-                    ? null
-                    : dirCtrl.text.trim(),
-              );
-              SedesRepositoryImpl().add(sede).catchError((_) {});
-              Navigator.pop(ctx);
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
       ),
     );
   }
 
-  Widget _dialogField(TextEditingController ctrl, String label, IconData icon) {
+  Widget _dialogField({
+    required TextEditingController ctrl,
+    required String label,
+    required IconData icon,
+    String? errorText,
+    void Function(String)? onChanged,
+  }) {
     return TextField(
       controller: ctrl,
+      onChanged: onChanged,
       style: const TextStyle(color: Colors.white),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
-        prefixIcon: Icon(icon, color: _primary, size: 20),
+        labelStyle: TextStyle(
+          color: errorText != null
+              ? Colors.redAccent
+              : Colors.white.withValues(alpha: 0.6),
+        ),
+        errorText: errorText,
+        errorStyle: const TextStyle(color: Colors.redAccent),
+        prefixIcon: Icon(
+          icon,
+          color: errorText != null ? Colors.redAccent : _primary,
+          size: 20,
+        ),
         filled: true,
         fillColor: const Color(0xFF0D1117),
         border: OutlineInputBorder(
@@ -225,6 +260,14 @@ class SedesScreen extends StatelessWidget {
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
           borderSide: const BorderSide(color: _primary),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Colors.redAccent),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Colors.redAccent, width: 2),
         ),
       ),
     );

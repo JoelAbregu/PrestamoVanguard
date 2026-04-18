@@ -13,4 +13,10 @@ abstract class PrestamosRepository {
 
   /// Marca un préstamo como devuelto
   Future<void> markAsReturned(String id, String returnSignatureBase64);
+
+  /// Marca correo de vencimiento como enviado
+  Future<void> markExpirationEmailSent(String id);
+
+  /// Marca correo de creación como enviado
+  Future<void> markCreationEmailSent(String id);
 }

@@ -16,7 +16,7 @@ class ActivosScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: _bg,
       appBar: AppBar(
-        title: const Text('Catálogo de Activos'),
+        title: const Text('Equipos'),
         backgroundColor: const Color(0xFF161B22),
       ),
       body: StreamBuilder<List<AssetCatalog>>(
@@ -40,7 +40,7 @@ class ActivosScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Sin activos registrados',
+                    'Sin equipos registrados',
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.55),
                       fontSize: 16,
@@ -48,7 +48,7 @@ class ActivosScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Toca + para agregar el primer activo',
+                    'Toca + para agregar el primer equipo',
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.35),
                       fontSize: 13,
@@ -123,7 +123,7 @@ class ActivosScreen extends StatelessWidget {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              'Código: ${item.codigo}',
+                              'Serie: ${item.codigo}',
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.6),
                                 fontSize: 12,
@@ -144,20 +144,25 @@ class ActivosScreen extends StatelessWidget {
         backgroundColor: _primary,
         onPressed: () => _showAddDialog(context),
         icon: const Icon(Icons.add),
-        label: const Text('Nuevo Activo'),
+        label: const Text('Nuevo Equipo'),
       ),
     );
   }
 
   void _showAddDialog(BuildContext context) {
     final codigoCtrl = TextEditingController();
+    String? errorCodigo;
     String tipoSeleccionado = 'Laptop';
     final tipos = [
       'Laptop',
-      'Cargador',
       'Celular',
-      'Monitor',
-      'Tablet',
+      'CPU',
+      'Cargador de Laptop',
+      'Cargador de Celular',
+      'Cable de Red',
+      'Mouse',
+      'Teclado',
+      'Soporte de Laptop',
       'Otro',
     ];
 
@@ -170,14 +175,24 @@ class ActivosScreen extends StatelessWidget {
             borderRadius: BorderRadius.circular(20),
           ),
           title: const Text(
-            'Nuevo Activo',
+            'Nuevo Equipo',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
           ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _dialogField(codigoCtrl, 'Código (ej: LAP-001)', Icons.qr_code),
+                _dialogField(
+                  ctrl: codigoCtrl,
+                  label: 'Serie',
+                  icon: Icons.qr_code,
+                  errorText: errorCodigo,
+                  onChanged: (v) {
+                    if (errorCodigo != null && v.isNotEmpty) {
+                      setS(() => errorCodigo = null);
+                    }
+                  },
+                ),
                 const SizedBox(height: 12),
                 // Tipo dropdown
                 Container(
@@ -222,6 +237,7 @@ class ActivosScreen extends StatelessWidget {
               style: ElevatedButton.styleFrom(backgroundColor: _primary),
               onPressed: () {
                 if (codigoCtrl.text.trim().isEmpty) {
+                  setS(() => errorCodigo = 'Este campo es obligatorio');
                   return;
                 }
                 final asset = AssetCatalog(
@@ -240,20 +256,33 @@ class ActivosScreen extends StatelessWidget {
     );
   }
 
-  Widget _dialogField(
-    TextEditingController ctrl,
-    String label,
-    IconData icon, {
+  Widget _dialogField({
+    required TextEditingController ctrl,
+    required String label,
+    required IconData icon,
     int maxLines = 1,
+    String? errorText,
+    void Function(String)? onChanged,
   }) {
     return TextField(
       controller: ctrl,
       maxLines: maxLines,
+      onChanged: onChanged,
       style: const TextStyle(color: Colors.white),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
-        prefixIcon: Icon(icon, color: _primary, size: 20),
+        labelStyle: TextStyle(
+          color: errorText != null
+              ? Colors.redAccent
+              : Colors.white.withValues(alpha: 0.6),
+        ),
+        errorText: errorText,
+        errorStyle: const TextStyle(color: Colors.redAccent),
+        prefixIcon: Icon(
+          icon,
+          color: errorText != null ? Colors.redAccent : _primary,
+          size: 20,
+        ),
         filled: true,
         fillColor: const Color(0xFF0D1117),
         border: OutlineInputBorder(
@@ -267,6 +296,14 @@ class ActivosScreen extends StatelessWidget {
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
           borderSide: const BorderSide(color: _primary),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Colors.redAccent),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Colors.redAccent, width: 2),
         ),
       ),
     );

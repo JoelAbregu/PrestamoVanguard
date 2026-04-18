@@ -18,4 +18,12 @@ class PrestamosRepositoryImpl implements PrestamosRepository {
   @override
   Future<void> markAsReturned(String id, String returnSignatureBase64) =>
       _datasource.markAsReturned(id, returnSignatureBase64);
+
+  @override
+  Future<void> markExpirationEmailSent(String id) =>
+      _datasource.markExpirationEmailSent(id);
+
+  @override
+  Future<void> markCreationEmailSent(String id) =>
+      _datasource.markCreationEmailSent(id);
 }

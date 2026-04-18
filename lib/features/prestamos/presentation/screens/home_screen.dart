@@ -1,16 +1,90 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:intl/intl.dart';
+import '../../../../config/router/app_router.dart';
 import '../../domain/entities/asset_loan.dart';
 import '../../infrastructure/repositories/prestamos_repository_impl.dart';
 import '../../../../shared/services/notification_service.dart';
+import '../../../../shared/services/pdf_service.dart';
 import '../../../../features/activos/presentation/screens/activos_screen.dart';
 import '../../../../features/sedes/presentation/screens/sedes_screen.dart';
 import 'add_loan_screen.dart';
 import 'loan_detail_screen.dart';
 import 'search_screen.dart';
+import '../../../../shared/services/email_service.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  static bool _alarmsSynced = false;
+  final Set<String> _processingExpirations = {};
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Refrescar la pantalla cada minuto para actualizar automáticamente "Vencidos"
+    _timer = Timer.periodic(const Duration(minutes: 1), (timer) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _checkExpirations(List<AssetLoan> loans) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final smtpEmail = prefs.getString('userEmail');
+      final smtpPassword = prefs.getString('userPassword');
+
+      // 1. Sincronizar alarmas del dispositivo de acuerdo a la BD actual (solo 1 vez por sesión)
+      if (!_alarmsSynced) {
+        _alarmsSynced = true;
+        try {
+          await NotificationService().cancelAll();
+          for (final loan in loans) {
+            if (loan.computedStatus == AssetStatus.active) {
+               NotificationService().scheduleNotification(loan).catchError((_) => false);
+            }
+          }
+        } catch (e) {
+          debugPrint('Error en sync notificaciones: $e');
+        }
+      }
+
+      // 2. Revisar envío de correos vencidos
+      if (smtpEmail == null || smtpPassword == null) return;
+
+      for (final loan in loans) {
+        if (loan.computedStatus == AssetStatus.overdue && !loan.expirationEmailSent) {
+          if (_processingExpirations.contains(loan.id)) continue;
+          _processingExpirations.add(loan.id);
+
+          try {
+            await PrestamosRepositoryImpl().markExpirationEmailSent(loan.id);
+            await EmailService.sendExpirationEmail(loan, smtpEmail, smtpPassword);
+          } catch (e) {
+            _processingExpirations.remove(loan.id);
+            debugPrint('Error enviando expiracion: $e');
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Error en checkExpirations: $e');
+    }
+  }
 
   static const _primary = Color(0xFF568BA4);
   static const _bg = Color(0xFF0D1117);
@@ -23,7 +97,9 @@ class HomeScreen extends StatelessWidget {
       body: StreamBuilder<List<AssetLoan>>(
         stream: PrestamosRepositoryImpl().watchAll(),
         builder: (context, snap) {
-          final loans = snap.data ?? [];
+          final loans = List<AssetLoan>.from(snap.data ?? [])
+            ..sort((a, b) => b.deliveryDate.compareTo(a.deliveryDate));
+            
           final active = loans
               .where((l) => l.computedStatus == AssetStatus.active)
               .length;
@@ -34,6 +110,10 @@ class HomeScreen extends StatelessWidget {
               .where((l) => l.computedStatus == AssetStatus.returned)
               .length;
           final recent = loans.take(5).toList();
+
+          if (loans.isNotEmpty) {
+            _checkExpirations(loans);
+          }
 
           return CustomScrollView(
             slivers: [
@@ -110,6 +190,18 @@ class HomeScreen extends StatelessWidget {
                       MaterialPageRoute(builder: (_) => const SearchScreen()),
                     ),
                   ),
+                  IconButton(
+                    icon: const Icon(Icons.logout, color: Colors.white),
+                    tooltip: 'Cerrar Sesión',
+                    onPressed: () async {
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setBool('isLoggedIn', false);
+                      if (!context.mounted) return;
+                      Navigator.of(
+                        context,
+                      ).pushReplacementNamed(AppRouter.login);
+                    },
+                  ),
                 ],
               ),
 
@@ -152,7 +244,7 @@ class HomeScreen extends StatelessWidget {
                       Row(
                         children: [
                           _QuickAction(
-                            label: 'Activos',
+                            label: 'Equipos',
                             icon: Icons.laptop_mac_outlined,
                             color: const Color(0xFF3A7CA5),
                             onTap: () => Navigator.push(
@@ -342,7 +434,9 @@ class _AllLoansScreen extends StatelessWidget {
       body: StreamBuilder<List<AssetLoan>>(
         stream: PrestamosRepositoryImpl().watchAll(),
         builder: (context, snap) {
-          final loans = snap.data ?? [];
+          final loans = List<AssetLoan>.from(snap.data ?? [])
+            ..sort((a, b) => b.deliveryDate.compareTo(a.deliveryDate));
+            
           if (loans.isEmpty) {
             return const Center(
               child: Text(
@@ -503,7 +597,7 @@ class _QuickAction extends StatelessWidget {
   }
 }
 
-class _LoanCard extends StatelessWidget {
+class _LoanCard extends StatefulWidget {
   final AssetLoan loan;
   final VoidCallback onTap;
   final VoidCallback onDelete;
@@ -513,11 +607,17 @@ class _LoanCard extends StatelessWidget {
     required this.onDelete,
   });
 
+  @override
+  State<_LoanCard> createState() => _LoanCardState();
+}
+
+class _LoanCardState extends State<_LoanCard> {
   static const _primary = Color(0xFF568BA4);
+  bool _isResending = false;
 
   @override
   Widget build(BuildContext context) {
-    final status = loan.computedStatus;
+    final status = widget.loan.computedStatus;
     final fmt = DateFormat('dd/MM/yyyy HH:mm');
 
     Color statusColor;
@@ -538,7 +638,7 @@ class _LoanCard extends StatelessWidget {
     }
 
     return Dismissible(
-      key: Key(loan.id),
+      key: Key(widget.loan.id),
       direction: DismissDirection.endToStart,
       background: Container(
         alignment: Alignment.centerRight,
@@ -551,11 +651,11 @@ class _LoanCard extends StatelessWidget {
         child: const Icon(Icons.delete_outline, color: Colors.redAccent),
       ),
       confirmDismiss: (_) async {
-        onDelete();
+        widget.onDelete();
         return false;
       },
       child: GestureDetector(
-        onTap: onTap,
+        onTap: widget.onTap,
         child: Container(
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(14),
@@ -575,14 +675,14 @@ class _LoanCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              Text(loan.assetType.emoji, style: const TextStyle(fontSize: 26)),
+              Text(widget.loan.assetType.emoji, style: const TextStyle(fontSize: 26)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      loan.userName,
+                      widget.loan.userName,
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -591,7 +691,7 @@ class _LoanCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '${loan.assetType.label} · ${loan.assetCodigo ?? loan.assetDescription}',
+                      '${widget.loan.assetType.label} · ${widget.loan.assetCodigo ?? widget.loan.assetDescription}',
                       style: TextStyle(
                         fontSize: 12,
                         color: Colors.white.withValues(alpha: 0.65),
@@ -601,7 +701,7 @@ class _LoanCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Devolver: ${fmt.format(loan.returnDate)}',
+                      'Devolver: ${fmt.format(widget.loan.returnDate)}',
                       style: TextStyle(
                         fontSize: 11,
                         color: status == AssetStatus.overdue
@@ -612,20 +712,87 @@ class _LoanCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  statusLabel,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: statusColor,
-                    fontWeight: FontWeight.w600,
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      statusLabel,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: statusColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                ),
+                  if (!widget.loan.creationEmailSent &&
+                      widget.loan.userEmail != null &&
+                      widget.loan.userEmail!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Tooltip(
+                        message: 'Reenviar acta por correo',
+                        child: InkWell(
+                          onTap: _isResending
+                              ? null
+                              : () async {
+                                  setState(() => _isResending = true);
+                                  bool sent = false;
+                                  try {
+                                    final prefs = await SharedPreferences.getInstance();
+                                    final smtpEmail = prefs.getString('userEmail');
+                                    final smtpPassword = prefs.getString('userPassword');
+                                    if (smtpEmail != null && smtpPassword != null) {
+                                      final pdfBytes = await PdfService.generateLoanActa(widget.loan);
+                                      final tempDir = await getTemporaryDirectory();
+                                      final tempPath =
+                                          '${tempDir.path}/Acta_Prestamo_${widget.loan.userName.replaceAll(' ', '_')}.pdf';
+                                      final file = File(tempPath);
+                                      await file.writeAsBytes(pdfBytes);
+
+                                      await EmailService.sendActaPdf(
+                                          widget.loan, file, smtpEmail, smtpPassword);
+                                      await PrestamosRepositoryImpl()
+                                          .markCreationEmailSent(widget.loan.id);
+                                      sent = true;
+                                    }
+                                  } catch (e) {
+                                    debugPrint('Error reenviando desde home: $e');
+                                  } finally {
+                                    if (mounted) {
+                                      setState(() => _isResending = false);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            sent
+                                                ? 'Acta reenviada exitosamente.'
+                                                : 'Sin conexión a internet.',
+                                            style: TextStyle(
+                                                color: sent ? Colors.greenAccent : Colors.redAccent),
+                                          ),
+                                          backgroundColor: const Color(0xFF0F291E),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
+                          child: _isResending
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.blueAccent))
+                              : const Icon(Icons.outbox_rounded, color: Colors.blueAccent, size: 20),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),

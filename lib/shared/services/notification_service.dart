@@ -32,17 +32,22 @@ class NotificationService {
   }
 
   Future<void> requestPermission() async {
-    await _plugin
+    final androidPlugin = _plugin
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.requestNotificationsPermission();
+        >();
+    try {
+      await androidPlugin?.requestNotificationsPermission();
+    } catch (_) {}
+    try {
+      await androidPlugin?.requestExactAlarmsPermission();
+    } catch (_) {}
   }
 
-  Future<void> scheduleNotification(AssetLoan loan) async {
+  Future<bool> scheduleNotification(AssetLoan loan) async {
     final scheduledDate = tz.TZDateTime.from(loan.returnDate, tz.local);
 
-    if (scheduledDate.isBefore(tz.TZDateTime.now(tz.local))) return;
+    if (scheduledDate.isBefore(tz.TZDateTime.now(tz.local))) return false;
 
     const androidDetails = AndroidNotificationDetails(
       'asset_loan_channel_alarm',
@@ -72,16 +77,22 @@ class NotificationService {
 
     final notifId = loan.id.hashCode.abs() % 2147483647;
 
-    await _plugin.zonedSchedule(
-      notifId,
-      '📦 Devolución Pendiente',
-      '${loan.assetType.emoji} ${loan.assetType.label} de ${loan.userName} debe devolverse hoy.',
-      scheduledDate,
-      details,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
-    );
+    try {
+      await _plugin.zonedSchedule(
+        notifId,
+        '📦 Devolución Pendiente',
+        '${loan.assetType.emoji} ${loan.assetType.label} de ${loan.userName} debe devolverse hoy.',
+        scheduledDate,
+        details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+      return true;
+    } catch (e) {
+      print('Error al programar alarma: $e');
+      return false;
+    }
   }
 
   Future<void> cancelNotification(String loanId) async {

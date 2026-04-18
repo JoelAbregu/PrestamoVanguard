@@ -33,7 +33,7 @@ class _SearchScreenState extends State<SearchScreen> {
           autofocus: true,
           style: const TextStyle(color: Colors.white, fontSize: 16),
           decoration: InputDecoration(
-            hintText: 'Buscar por usuario, código o fecha...',
+            hintText: 'Buscar por usuario, serie o fecha...',
             hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.4)),
             border: InputBorder.none,
             prefixIcon: const Icon(Icons.search, color: _primary),
@@ -116,7 +116,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Escribe nombre, código o fecha',
+                    'Escribe nombre, serie o fecha',
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.4),
                       fontSize: 15,

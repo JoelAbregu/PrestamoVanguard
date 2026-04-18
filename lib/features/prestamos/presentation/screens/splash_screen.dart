@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../../auth/presentation/screens/login_screen.dart';
 import 'home_screen.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -82,9 +84,15 @@ class _SplashScreenState extends State<SplashScreen>
     await Future.delayed(const Duration(milliseconds: 1400));
     await _fadeOutController.forward();
     if (mounted) {
+      final prefs = await SharedPreferences.getInstance();
+      final isLoggedIn = prefs.getBool('isLoggedIn') ?? false;
+
+      if (!mounted) return;
+
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
-          pageBuilder: (ctx, a, b) => const HomeScreen(),
+          pageBuilder: (ctx, a, b) =>
+              isLoggedIn ? const HomeScreen() : const LoginScreen(),
           transitionDuration: Duration.zero,
         ),
       );

@@ -1,11 +1,17 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:prestamo/features/prestamos/infrastructure/repositories/prestamos_repository_impl.dart';
 import 'package:signature/signature.dart';
 import '../../domain/entities/asset_loan.dart';
+
+import '../../../../shared/services/pdf_service.dart';
+import '../../../../shared/services/email_service.dart';
 import '../../../../shared/services/notification_service.dart';
+import 'pdf_preview_screen.dart';
 
 class LoanDetailScreen extends StatefulWidget {
   final AssetLoan loan;
@@ -17,6 +23,8 @@ class LoanDetailScreen extends StatefulWidget {
 
 class _LoanDetailScreenState extends State<LoanDetailScreen> {
   static const _primary = Color(0xFF568BA4);
+  bool _isReturning = false;
+  bool _isResendingEmail = false;
 
   @override
   Widget build(BuildContext context) {
@@ -44,18 +52,6 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
         statusColor = _primary;
         statusLabel = 'Activo';
         statusIcon = Icons.timelapse_rounded;
-    }
-
-    Uint8List? deliverySignatureBytes;
-    if (loan.deliverySignatureBase64 != null &&
-        loan.deliverySignatureBase64!.isNotEmpty) {
-      deliverySignatureBytes = base64Decode(loan.deliverySignatureBase64!);
-    }
-
-    Uint8List? returnSignatureBytes;
-    if (loan.returnSignatureBase64 != null &&
-        loan.returnSignatureBase64!.isNotEmpty) {
-      returnSignatureBytes = base64Decode(loan.returnSignatureBase64!);
     }
 
     return Scaffold(
@@ -108,12 +104,17 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
                   value: loan.userName,
                   valueColor: Colors.white,
                 ),
+                if (loan.userEmail != null && loan.userEmail!.isNotEmpty)
+                  _InfoRow(
+                    label: 'Correo',
+                    value: loan.userEmail!,
+                  ),
                 _InfoRow(
                   label: 'Tipo de activo',
                   value: '${loan.assetType.emoji} ${loan.assetType.label}',
                 ),
                 _InfoRow(
-                  label: 'Código',
+                  label: 'Serie',
                   value: loan.assetCodigo ?? loan.assetDescription,
                 ),
               ],
@@ -153,29 +154,112 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
             ),
             const SizedBox(height: 24),
 
-            // ── Firma de entrega ───────────────────────────────────
-            _sectionLabel('Firma de entrega'),
-            const SizedBox(height: 10),
-            _SignatureDisplay(
-              bytes: deliverySignatureBytes,
-              emptyText: 'Sin firma de entrega',
+            // ── Acta PDF ───────────────────────────────────────────
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PdfPreviewScreen(loan: widget.loan),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.picture_as_pdf),
+              label: const Text('Ver Acta PDF'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
             const SizedBox(height: 20),
 
-            // ── Firma de devolución (si existe) ────────────────────
-            if (returnSignatureBytes != null) ...[
-              _sectionLabel('Firma de devolución'),
-              const SizedBox(height: 10),
-              _SignatureDisplay(bytes: returnSignatureBytes, emptyText: ''),
-              const SizedBox(height: 20),
+            // ── Botón reenviar acta ────────────────────────────────
+            if (!loan.creationEmailSent && loan.userEmail != null && loan.userEmail!.isNotEmpty) ...[
+              OutlinedButton.icon(
+                onPressed: _isResendingEmail
+                    ? null
+                    : () async {
+                        setState(() => _isResendingEmail = true);
+                        bool sent = false;
+                        try {
+                          final prefs = await SharedPreferences.getInstance();
+                          final smtpEmail = prefs.getString('userEmail');
+                          final smtpPassword = prefs.getString('userPassword');
+                          if (smtpEmail != null && smtpPassword != null) {
+                            final pdfBytes = await PdfService.generateLoanActa(loan);
+                            final tempDir = await getTemporaryDirectory();
+                            final tempPath = '${tempDir.path}/Acta_Prestamo_${loan.userName.replaceAll(' ', '_')}.pdf';
+                            final file = File(tempPath);
+                            await file.writeAsBytes(pdfBytes);
+
+                            await EmailService.sendActaPdf(loan, file, smtpEmail, smtpPassword);
+                            await PrestamosRepositoryImpl().markCreationEmailSent(loan.id);
+                            sent = true;
+                          }
+                        } catch (e) {
+                          debugPrint('Red/Server Error en reintento acta: $e');
+                        } finally {
+                          if (mounted) {
+                            setState(() => _isResendingEmail = false);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  sent ? 'Correo reenviado con éxito.' : 'Fallo de red al reenviar.',
+                                  style: TextStyle(color: sent ? Colors.greenAccent : Colors.redAccent),
+                                ),
+                                backgroundColor: const Color(0xFF0F291E),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                icon: _isResendingEmail
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.lightBlueAccent))
+                    : const Icon(Icons.mark_email_read_outlined),
+                label: Text(_isResendingEmail ? 'Reenviando...' : 'Reenviar Acta por Correo'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.lightBlueAccent,
+                  side: const BorderSide(color: Colors.lightBlueAccent),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 12),
             ],
 
             // ── Botón registrar devolución ─────────────────────────
             if (status != AssetStatus.returned) ...[
               ElevatedButton.icon(
-                onPressed: () => _showReturnDialog(context),
-                icon: const Icon(Icons.assignment_return_outlined),
-                label: const Text('Registrar Devolución'),
+                onPressed: _isReturning
+                    ? null
+                    : () async {
+                        final b64 = await _showReturnDialog(context);
+                        if (b64 != null) {
+                          setState(() => _isReturning = true);
+                          await _confirmReturn(b64);
+                        }
+                      },
+                icon: _isReturning
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.black54,
+                        ),
+                      )
+                    : const Icon(Icons.assignment_return_outlined),
+                label: Text(
+                    _isReturning ? 'Procesando...' : 'Registrar Devolución'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.greenAccent,
                   foregroundColor: Colors.black,
@@ -212,18 +296,6 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
     );
   }
 
-  Widget _sectionLabel(String label) {
-    return Text(
-      label.toUpperCase(),
-      style: TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        color: Colors.white.withValues(alpha: 0.4),
-        letterSpacing: 1.5,
-      ),
-    );
-  }
-
   String _daysRemaining(DateTime returnDate, AssetStatus status) {
     if (status == AssetStatus.returned) return 'Devuelto ✓';
     final diff = returnDate.difference(DateTime.now()).inDays;
@@ -232,14 +304,14 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
     return '$diff día(s) restantes';
   }
 
-  Future<void> _showReturnDialog(BuildContext context) async {
+  Future<String?> _showReturnDialog(BuildContext context) async {
     final SignatureController sigController = SignatureController(
       penStrokeWidth: 2,
-      penColor: Colors.white,
+      penColor: Colors.black,
       exportBackgroundColor: Colors.transparent,
     );
 
-    await showDialog(
+    final b64Result = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => Dialog(
@@ -281,7 +353,7 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
                   borderRadius: BorderRadius.circular(12),
                   child: Signature(
                     controller: sigController,
-                    backgroundColor: Colors.transparent,
+                    backgroundColor: Colors.white,
                   ),
                 ),
               ),
@@ -337,8 +409,7 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
                     final bytes = await sigController.toPngBytes();
                     if (bytes == null) return;
                     final b64 = base64Encode(bytes);
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    await _confirmReturn(b64);
+                    if (ctx.mounted) Navigator.pop(ctx, b64);
                   },
                   icon: const Icon(Icons.check),
                   label: const Text('Confirmar Devolución'),
@@ -359,6 +430,7 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
     );
 
     sigController.dispose();
+    return b64Result;
   }
 
   Future<void> _confirmReturn(String returnSignatureBase64) async {
@@ -368,11 +440,58 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
         .catchError((_) {});
     NotificationService().cancelNotification(widget.loan.id).catchError((_) {});
 
+    // Crear la instancia del préstamo con estado de devolución para el PDF
+    final returnedLoan = widget.loan.copyWith(
+      returnedAt: DateTime.now(),
+      status: AssetStatus.returned,
+      returnSignatureBase64: returnSignatureBase64,
+    );
+
+    bool emailSent = false;
+    // Enviar correo de devolución
+    if (returnedLoan.userEmail != null && returnedLoan.userEmail!.isNotEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final smtpEmail = prefs.getString('userEmail');
+        final smtpPassword = prefs.getString('userPassword');
+
+        if (smtpEmail != null && smtpPassword != null) {
+          final pdfBytes = await PdfService.generateLoanActa(returnedLoan);
+          final tempDir = await getTemporaryDirectory();
+          final tempPath =
+              '${tempDir.path}/Acta_Devolucion_${returnedLoan.userName.replaceAll(' ', '_')}.pdf';
+          final file = File(tempPath);
+          await file.writeAsBytes(pdfBytes);
+
+          await EmailService.sendActaPdf(
+            returnedLoan,
+            file,
+            smtpEmail,
+            smtpPassword,
+          );
+          emailSent = true;
+        } else {
+          debugPrint('No SMTP credentials found to send return email.');
+        }
+      } catch (e) {
+        debugPrint('Error sending return email: $e');
+      }
+    }
+
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('✅ Devolución registrada correctamente'),
-          backgroundColor: Colors.green,
+        SnackBar(
+          content: Text(
+            emailSent
+                ? 'Devolución de equipo registrada. Correo enviado.'
+                : 'Devolución de equipo registrada. (Sin enviar correo)',
+            style: const TextStyle(
+              color: Colors.greenAccent,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          backgroundColor: const Color(0xFF0F291E), // Fondo verde oscuro
+          duration: const Duration(seconds: 4),
         ),
       );
       Navigator.pop(context);
@@ -414,9 +533,7 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
     if (confirmed == true && mounted) {
       // Fire-and-forget: igual que el guardado, Firestore sincroniza en background
       PrestamosRepositoryImpl().delete(widget.loan.id).catchError((_) {});
-      NotificationService()
-          .cancelNotification(widget.loan.id)
-          .catchError((_) {});
+      NotificationService().cancelNotification(widget.loan.id).catchError((_) {});
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -434,34 +551,7 @@ class _LoanDetailScreenState extends State<LoanDetailScreen> {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-class _SignatureDisplay extends StatelessWidget {
-  final Uint8List? bytes;
-  final String emptyText;
-  const _SignatureDisplay({required this.bytes, required this.emptyText});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 160,
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C2330),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-      ),
-      child: bytes != null
-          ? ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.memory(bytes!, fit: BoxFit.contain),
-            )
-          : Center(
-              child: Text(
-                emptyText,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.3)),
-              ),
-            ),
-    );
-  }
-}
+// ...
 
 class _InfoCard extends StatelessWidget {
   final List<Widget> children;

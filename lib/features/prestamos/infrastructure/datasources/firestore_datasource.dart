@@ -35,4 +35,16 @@ class FirestoreDatasource {
       'returnedAt': DateTime.now().toIso8601String(),
     });
   }
+
+  Future<void> markExpirationEmailSent(String id) async {
+    await _col.doc(id).update({
+      'expirationEmailSent': true,
+    });
+  }
+
+  Future<void> markCreationEmailSent(String id) async {
+    await _col.doc(id).update({
+      'creationEmailSent': true,
+    });
+  }
 }

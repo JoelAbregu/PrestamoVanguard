@@ -1,16 +1,21 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../../../shared/services/email_service.dart';
 import 'package:intl/intl.dart';
 import 'package:signature/signature.dart';
 import 'package:uuid/uuid.dart';
 import '../../domain/entities/asset_loan.dart';
 import '../../infrastructure/repositories/prestamos_repository_impl.dart';
-import '../../../../shared/services/notification_service.dart';
+
 import '../../../../features/sedes/domain/entities/sede.dart';
 import '../../../../features/sedes/infrastructure/repositories/sedes_repository_impl.dart';
 import '../../../../features/activos/domain/entities/asset_catalog.dart';
 import '../../../../features/activos/infrastructure/repositories/activos_repository_impl.dart';
-import 'package:flutter_alarm_clock/flutter_alarm_clock.dart';
+import '../../../../shared/services/notification_service.dart';
+import 'package:path_provider/path_provider.dart';
+import '../../../../shared/services/pdf_service.dart';
+import 'dart:io';
 
 class AddLoanScreen extends StatefulWidget {
   const AddLoanScreen({super.key});
@@ -22,10 +27,11 @@ class AddLoanScreen extends StatefulWidget {
 class _AddLoanScreenState extends State<AddLoanScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
+  final _emailController = TextEditingController();
 
   final SignatureController _signatureController = SignatureController(
     penStrokeWidth: 2,
-    penColor: Colors.white,
+    penColor: Colors.black,
     exportBackgroundColor: Colors.transparent,
   );
 
@@ -35,8 +41,6 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
   DateTime _deliveryDate = DateTime.now();
   DateTime _returnDate = DateTime.now().add(const Duration(days: 7));
   bool _isSaving = false;
-  bool _signatureSaved = false;
-
   TextEditingController? _codeCtrl;
   List<AssetCatalog> _activos = [];
 
@@ -57,6 +61,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _emailController.dispose();
     _signatureController.dispose();
     super.dispose();
   }
@@ -135,11 +140,31 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
       return;
     }
 
+    if (_activos.isEmpty || _sedes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Debe existir al menos 1 sede y 1 equipo registrado.'),
+          backgroundColor: Colors.orangeAccent,
+        ),
+      );
+      return;
+    }
+
     final codigo = _codeCtrl?.text.trim() ?? '';
     if (codigo.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Por favor, ingresa el código del activo.'),
+          content: Text('Por favor, ingresa la serie del equipo.'),
+          backgroundColor: Colors.orangeAccent,
+        ),
+      );
+      return;
+    }
+
+    if (_selectedSede == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Por favor, selecciona una sede.'),
           backgroundColor: Colors.orangeAccent,
         ),
       );
@@ -184,27 +209,57 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
         sedeId: _selectedSede?.id,
         sedeNombre: _selectedSede?.nombre,
         assetCodigo: codigo,
-        assetTipo: _selectedAssetType.label,
+        assetTipo: _selectedAssetType.name,
+        userEmail: _emailController.text.trim().isNotEmpty
+            ? _emailController.text.trim()
+            : null,
       );
 
       PrestamosRepositoryImpl().add(loan).catchError((e) {
         debugPrint('Firestore sync error: $e');
       });
+      NotificationService().scheduleNotification(loan).catchError((_) => false);
 
-      NotificationService().scheduleNotification(loan).catchError((_) {});
+      bool emailSent = false;
+      if (loan.userEmail != null && loan.userEmail!.isNotEmpty) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final smtpEmail = prefs.getString('userEmail');
+          final smtpPassword = prefs.getString('userPassword');
 
-      // Set native system alarm
-      FlutterAlarmClock.createAlarm(
-        hour: loan.returnDate.hour,
-        minutes: loan.returnDate.minute,
-        title: '📦 Devolver ${loan.assetType.label} - ${loan.userName}',
-      );
+          if (smtpEmail != null && smtpPassword != null) {
+            final pdfBytes = await PdfService.generateLoanActa(loan);
+            final tempDir = await getTemporaryDirectory();
+            final tempPath =
+                '${tempDir.path}/Acta_Prestamo_${loan.userName.replaceAll(' ', '_')}.pdf';
+            final file = File(tempPath);
+            await file.writeAsBytes(pdfBytes);
+
+            await EmailService.sendActaPdf(loan, file, smtpEmail, smtpPassword);
+            emailSent = true;
+            await PrestamosRepositoryImpl().markCreationEmailSent(loan.id);
+          } else {
+            debugPrint('No SMTP credentials found to send email.');
+          }
+        } catch (e) {
+          debugPrint('Error sending email: $e');
+        }
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✅ Préstamo registrado correctamente'),
-            backgroundColor: Colors.green,
+          SnackBar(
+            content: Text(
+              (emailSent
+                      ? 'Registro completado. Correo enviado.'
+                      : 'Registro completado. (Sin enviar correo)'),
+              style: const TextStyle(
+                color: Colors.greenAccent,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            backgroundColor: const Color(0xFF0F291E),
+            duration: const Duration(seconds: 4),
           ),
         );
         Navigator.pop(context);
@@ -252,13 +307,28 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                 validator: (v) =>
                     v == null || v.trim().isEmpty ? 'Campo requerido' : null,
               ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _emailController,
+                keyboardType: TextInputType.emailAddress,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Correo Electrónico (Para envío de acta)',
+                  prefixIcon: Icon(Icons.email_outlined),
+                ),
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Campo requerido';
+                  if (!v.contains('@')) return 'Correo no válido';
+                  return null;
+                },
+              ),
               const SizedBox(height: 24),
 
               // ── Activo ─────────────────────────────────────────────
-              _SectionLabel(label: 'Datos del activo'),
+              _SectionLabel(label: 'Datos del equipo'),
               const SizedBox(height: 12),
 
-              // Buscador de código
+              // Buscador de serie
               Row(
                 children: [
                   Expanded(
@@ -278,14 +348,35 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                             onSelected: (option) {
                               final t = option.tipo.toLowerCase();
                               AssetType? found;
-                              if (t.contains('laptop'))
+                              if (t.contains('laptop') &&
+                                  !t.contains('cargador') &&
+                                  !t.contains('soporte')) {
                                 found = AssetType.laptop;
-                              else if (t.contains('cargador'))
-                                found = AssetType.cargador;
-                              else if (t.contains('celular'))
-                                found = AssetType.celular;
-                              else
-                                found = AssetType.otro;
+                              } else if (t.contains('cargador') &&
+                                  t.contains('laptop')) {
+                                found = AssetType.laptopCharger;
+                              } else if (t.contains('cargador') &&
+                                  t.contains('celular')) {
+                                found = AssetType.phoneCharger;
+                              } else if (t.contains('celular')) {
+                                found = AssetType.smartphone;
+                              } else if (t.contains('cpu') ||
+                                  t.contains('pc')) {
+                                found = AssetType.cpu;
+                              } else if (t.contains('red') &&
+                                  t.contains('cable')) {
+                                found = AssetType.networkCable;
+                              } else if (t.contains('mouse') ||
+                                  t.contains('raton')) {
+                                found = AssetType.mouse;
+                              } else if (t.contains('teclado')) {
+                                found = AssetType.keyboard;
+                              } else if (t.contains('soporte') &&
+                                  t.contains('laptop')) {
+                                found = AssetType.laptopStand;
+                              } else {
+                                found = AssetType.other;
+                              }
                               setState(() => _selectedAssetType = found!);
                             },
                             fieldViewBuilder: (ctx, ctrl, focus, submit) {
@@ -295,7 +386,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                                 focusNode: focus,
                                 style: const TextStyle(color: Colors.white),
                                 decoration: const InputDecoration(
-                                  labelText: 'Buscar código (ej: LAP-001)',
+                                  labelText: 'Buscar serie',
                                   prefixIcon: Icon(
                                     Icons.search,
                                     color: _primary,
@@ -365,7 +456,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                     child: IconButton(
                       onPressed: () => _showAddAssetDialog(context),
                       icon: const Icon(Icons.add, color: _primary),
-                      tooltip: 'Crear nuevo activo',
+                      tooltip: 'Crear nuevo equipo',
                     ),
                   ),
                 ],
@@ -488,9 +579,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                   color: _card,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: _signatureSaved
-                        ? Colors.greenAccent.withValues(alpha: 0.5)
-                        : const Color(0xFF30363D),
+                    color: const Color(0xFF30363D),
                     width: 1.5,
                   ),
                 ),
@@ -498,57 +587,27 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                   borderRadius: BorderRadius.circular(12),
                   child: Signature(
                     controller: _signatureController,
-                    backgroundColor: Colors.transparent,
+                    backgroundColor: Colors.white,
                   ),
                 ),
               ),
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        _signatureController.clear();
-                        setState(() => _signatureSaved = false);
-                      },
-                      icon: const Icon(Icons.refresh, size: 16),
-                      label: const Text('Limpiar'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.redAccent,
-                        side: const BorderSide(color: Colors.redAccent),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    _signatureController.clear();
+                  },
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('Limpiar firma'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.redAccent,
+                    side: const BorderSide(color: Colors.redAccent),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        if (_signatureController.isNotEmpty) {
-                          setState(() => _signatureSaved = true);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Firma guardada ✓'),
-                              duration: Duration(seconds: 1),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.save_outlined, size: 16),
-                      label: const Text('Guardar firma'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.greenAccent,
-                        side: const BorderSide(color: Colors.greenAccent),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 32),
 
@@ -581,13 +640,18 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
 
   void _showAddAssetDialog(BuildContext context) {
     final codigoCtrl = TextEditingController();
+    String? errorCodigo;
     String tipoSeleccionado = 'Laptop';
     final tipos = [
       'Laptop',
-      'Cargador',
       'Celular',
-      'Monitor',
-      'Tablet',
+      'CPU',
+      'Cargador de Laptop',
+      'Cargador de Celular',
+      'Cable de Red',
+      'Mouse',
+      'Teclado',
+      'Soporte de Laptop',
       'Otro',
     ];
 
@@ -600,7 +664,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
             borderRadius: BorderRadius.circular(20),
           ),
           title: const Text(
-            'Nuevo Activo',
+            'Nuevo Equipo',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
           ),
           content: SingleChildScrollView(
@@ -609,15 +673,26 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
               children: [
                 TextField(
                   controller: codigoCtrl,
+                  onChanged: (v) {
+                    if (errorCodigo != null && v.isNotEmpty) {
+                      setS(() => errorCodigo = null);
+                    }
+                  },
                   style: const TextStyle(color: Colors.white),
                   decoration: InputDecoration(
-                    labelText: 'Código (ej: LAP-001)',
+                    labelText: 'Serie',
                     labelStyle: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.6),
+                      color: errorCodigo != null
+                          ? Colors.redAccent
+                          : Colors.white.withValues(alpha: 0.6),
                     ),
-                    prefixIcon: const Icon(
+                    errorText: errorCodigo,
+                    errorStyle: const TextStyle(color: Colors.redAccent),
+                    prefixIcon: Icon(
                       Icons.qr_code,
-                      color: const Color(0xFF568BA4),
+                      color: errorCodigo != null
+                          ? Colors.redAccent
+                          : const Color(0xFF568BA4),
                       size: 20,
                     ),
                     filled: true,
@@ -638,6 +713,17 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                       borderRadius: BorderRadius.circular(10),
                       borderSide: const BorderSide(
                         color: const Color(0xFF568BA4),
+                      ),
+                    ),
+                    errorBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.redAccent),
+                    ),
+                    focusedErrorBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(
+                        color: Colors.redAccent,
+                        width: 2,
                       ),
                     ),
                   ),
@@ -688,6 +774,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
               ),
               onPressed: () {
                 if (codigoCtrl.text.trim().isEmpty) {
+                  setS(() => errorCodigo = 'Este campo es obligatorio');
                   return;
                 }
                 final asset = AssetCatalog(
@@ -705,15 +792,31 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                     }
 
                     final t = asset.tipo.toLowerCase();
-                    AssetType? found;
-                    if (t.contains('laptop'))
+                    AssetType found;
+                    if (t.contains('laptop') &&
+                        !t.contains('cargador') &&
+                        !t.contains('soporte')) {
                       found = AssetType.laptop;
-                    else if (t.contains('cargador'))
-                      found = AssetType.cargador;
-                    else if (t.contains('celular'))
-                      found = AssetType.celular;
-                    else
-                      found = AssetType.otro;
+                    } else if (t.contains('cargador') && t.contains('laptop')) {
+                      found = AssetType.laptopCharger;
+                    } else if (t.contains('cargador') &&
+                        t.contains('celular')) {
+                      found = AssetType.phoneCharger;
+                    } else if (t.contains('celular')) {
+                      found = AssetType.smartphone;
+                    } else if (t.contains('cpu') || t.contains('pc')) {
+                      found = AssetType.cpu;
+                    } else if (t.contains('red') && t.contains('cable')) {
+                      found = AssetType.networkCable;
+                    } else if (t.contains('mouse') || t.contains('raton')) {
+                      found = AssetType.mouse;
+                    } else if (t.contains('teclado')) {
+                      found = AssetType.keyboard;
+                    } else if (t.contains('soporte') && t.contains('laptop')) {
+                      found = AssetType.laptopStand;
+                    } else {
+                      found = AssetType.other;
+                    }
                     _selectedAssetType = found;
                   });
                 }

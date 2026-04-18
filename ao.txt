@@ -1,5 +1,0 @@
-Analyzing prestamo...                                           
-
-   info - Don't use 'BuildContext's across async gaps - lib\screens\home_screen.dart:179:9 - use_build_context_synchronously
-
-1 issue found. (ran in 1.5s)

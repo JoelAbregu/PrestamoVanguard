@@ -1,16 +1,39 @@
 // Entidad pura AssetLoan — sin dependencias de Flutter ni Firestore
-enum AssetType { laptop, cargador, celular, otro }
+enum AssetType {
+  laptop,
+  smartphone,
+  cpu,
+  laptopCharger,
+  phoneCharger,
+  networkCable,
+  mouse,
+  keyboard,
+  laptopStand,
+  other,
+}
 
 extension AssetTypeExt on AssetType {
   String get label {
     switch (this) {
       case AssetType.laptop:
         return 'Laptop';
-      case AssetType.cargador:
-        return 'Cargador';
-      case AssetType.celular:
+      case AssetType.smartphone:
         return 'Celular';
-      case AssetType.otro:
+      case AssetType.cpu:
+        return 'CPU';
+      case AssetType.laptopCharger:
+        return 'Cargador de Laptop';
+      case AssetType.phoneCharger:
+        return 'Cargador de Celular';
+      case AssetType.networkCable:
+        return 'Cable de Red';
+      case AssetType.mouse:
+        return 'Mouse';
+      case AssetType.keyboard:
+        return 'Teclado';
+      case AssetType.laptopStand:
+        return 'Soporte de Laptop';
+      case AssetType.other:
         return 'Otro';
     }
   }
@@ -19,11 +42,23 @@ extension AssetTypeExt on AssetType {
     switch (this) {
       case AssetType.laptop:
         return '💻';
-      case AssetType.cargador:
-        return '🔌';
-      case AssetType.celular:
+      case AssetType.smartphone:
         return '📱';
-      case AssetType.otro:
+      case AssetType.cpu:
+        return '🖥️';
+      case AssetType.laptopCharger:
+        return '🔌';
+      case AssetType.phoneCharger:
+        return '🔋';
+      case AssetType.networkCable:
+        return '🖧';
+      case AssetType.mouse:
+        return '🖱️';
+      case AssetType.keyboard:
+        return '⌨️';
+      case AssetType.laptopStand:
+        return '📐';
+      case AssetType.other:
         return '📦';
     }
   }
@@ -49,6 +84,9 @@ class AssetLoan {
   // Asset reference (opcional)
   final String? assetCodigo;
   final String? assetTipo;
+  final String? userEmail;
+  final bool expirationEmailSent;
+  final bool creationEmailSent;
 
   AssetLoan({
     required this.id,
@@ -65,6 +103,9 @@ class AssetLoan {
     this.sedeNombre,
     this.assetCodigo,
     this.assetTipo,
+    this.userEmail,
+    this.expirationEmailSent = false,
+    this.creationEmailSent = false,
   });
 
   /// Estado calculado en tiempo real (tiene en cuenta la fecha actual)
@@ -89,6 +130,9 @@ class AssetLoan {
     String? sedeNombre,
     String? assetCodigo,
     String? assetTipo,
+    String? userEmail,
+    bool? expirationEmailSent,
+    bool? creationEmailSent,
   }) {
     return AssetLoan(
       id: id ?? this.id,
@@ -107,6 +151,9 @@ class AssetLoan {
       sedeNombre: sedeNombre ?? this.sedeNombre,
       assetCodigo: assetCodigo ?? this.assetCodigo,
       assetTipo: assetTipo ?? this.assetTipo,
+      userEmail: userEmail ?? this.userEmail,
+      expirationEmailSent: expirationEmailSent ?? this.expirationEmailSent,
+      creationEmailSent: creationEmailSent ?? this.creationEmailSent,
     );
   }
 
@@ -126,6 +173,9 @@ class AssetLoan {
       'sedeNombre': sedeNombre,
       'assetCodigo': assetCodigo,
       'assetTipo': assetTipo,
+      'userEmail': userEmail,
+      'expirationEmailSent': expirationEmailSent,
+      'creationEmailSent': creationEmailSent,
     };
   }
 
@@ -135,7 +185,7 @@ class AssetLoan {
       userName: map['userName'] ?? '',
       assetType: AssetType.values.firstWhere(
         (e) => e.name == map['assetType'],
-        orElse: () => AssetType.otro,
+        orElse: () => AssetType.other,
       ),
       assetDescription: map['assetDescription'] ?? '',
       deliveryDate: DateTime.parse(map['deliveryDate']),
@@ -153,6 +203,9 @@ class AssetLoan {
       sedeNombre: map['sedeNombre'],
       assetCodigo: map['assetCodigo'],
       assetTipo: map['assetTipo'],
+      userEmail: map['userEmail'],
+      expirationEmailSent: map['expirationEmailSent'] ?? false,
+      creationEmailSent: map['creationEmailSent'] ?? false,
     );
   }
 }
